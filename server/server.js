@@ -3,12 +3,15 @@ import cors from "cors";
 import mongoose from "mongoose";
 import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
+import { requestLogger } from "./middleware/logger.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
 
+// The logger comes first, so it sees every request, even the ones refused later
+app.use(requestLogger);
 // CORS: only the client's exact origin; X-Total-Count must be exposed to the browser
 app.use(cors({ origin: CLIENT_ORIGIN, exposedHeaders: ["X-Total-Count", "Location"] }));
 // Body parsing must come BEFORE the routes
