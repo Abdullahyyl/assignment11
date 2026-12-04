@@ -1,11 +1,13 @@
 import mongoose from "mongoose";
 
-// Shared toJSON transform (also used by Book): expose "id", hide "_id" and "__v"
+// Shared toJSON transform (Book, Author and User): expose "id", hide "_id", "__v"
+// and, for users, the password hash
 export const toJSONOptions = {
   transform(doc, ret) {
     ret.id = ret._id.toString();
     delete ret._id;
     delete ret.__v;
+    delete ret.passwordHash;
     return ret;
   },
 };
