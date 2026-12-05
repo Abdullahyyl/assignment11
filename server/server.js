@@ -1,11 +1,13 @@
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
+import bcrypt from "bcrypt";
 import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
+import { User, EMAIL_PATTERN } from "./models/User.js";
 import { requestLogger } from "./middleware/logger.js";
 import { validateId } from "./middleware/validateId.js";
-import { assertJwtSecret } from "./config.js";
+import { BCRYPT_COST, MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH, assertJwtSecret } from "./config.js";
 
 // A missing or weak secret stops the server before anything else happens
 assertJwtSecret();
@@ -39,9 +41,9 @@ function translateDbError(error) {
     return { status: 400, body: { error: `${error.path} has an invalid value` } };
   }
   if (error.code === 11000) {
-    const message = error.keyPattern?.name
-      ? "An author with this name already exists"
-      : "A book with this title and author already exists";
+    let message = "A book with this title and author already exists";
+    if (error.keyPattern?.email) message = "An account with this email already exists";
+    if (error.keyPattern?.name) message = "An author with this name already exists";
     return { status: 409, body: { error: message } };
   }
   return null;
@@ -75,6 +77,33 @@ function requireBody(req, res, next) {
   if (!isPlainObject(req.body)) return sendError(res, 400, "Request body must be a JSON object");
   next();
 }
+
+// --- Public routes: registered BEFORE requireAuth ----------------------
+
+app.post("/api/auth/register", requireBody, async (req, res) => {
+  const { email, password } = req.body; // any "role" in the body is never read
+  const details = [];
+  if (typeof email !== "string") {
+    details.push("email must be a string");
+  } else if (!EMAIL_PATTERN.test(email.trim()) || email.trim().length > 254) {
+    details.push("email must be a valid email address");
+  }
+  if (typeof password !== "string") {
+    details.push("password must be a string");
+  } else if (password.length < MIN_PASSWORD_LENGTH) {
+    details.push(`password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+  } else if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+    details.push(`password must be at most ${MAX_PASSWORD_BYTES} bytes`);
+  }
+  if (details.length > 0) {
+    return res.status(400).json({ error: "Validation failed", details });
+  }
+
+  const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+  // only these two fields are passed: the role is always "user"
+  const user = await User.create({ email, passwordHash });
+  res.status(201).json(user); // toJSON removes passwordHash
+});
 
 // --- Authors -----------------------------------------------------------
 
@@ -297,7 +326,7 @@ app.use((err, req, res, next) => {
 
 try {
   await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
-  await Promise.all([Author.init(), Book.init()]);
+  await Promise.all([Author.init(), Book.init(), User.init()]);
 } catch (error) {
   console.error(`Could not connect to MongoDB: ${error.message}`);
   console.error("Is it running? Try: docker compose up -d");

@@ -5,6 +5,13 @@ export const JWT_SECRET = process.env.JWT_SECRET ?? "";
 const expiresIn = process.env.JWT_EXPIRES_IN || "1h";
 export const JWT_EXPIRES_IN = /^\d+$/.test(expiresIn) ? Number(expiresIn) : expiresIn;
 
+// Cost factor of bcrypt: every +1 doubles the time of one hash
+export const BCRYPT_COST = 12;
+
+// bcrypt only uses the first 72 bytes of a password
+export const MAX_PASSWORD_BYTES = 72;
+export const MIN_PASSWORD_LENGTH = 8;
+
 // The server must never run with a missing or weak secret
 export function assertJwtSecret() {
   if (JWT_SECRET.length < 32) {
