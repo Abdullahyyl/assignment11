@@ -5,6 +5,10 @@ import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
 import { requestLogger } from "./middleware/logger.js";
 import { validateId } from "./middleware/validateId.js";
+import { assertJwtSecret } from "./config.js";
+
+// A missing or weak secret stops the server before anything else happens
+assertJwtSecret();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
