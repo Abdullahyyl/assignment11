@@ -1,13 +1,22 @@
+import { randomBytes } from "node:crypto";
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
 import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
 import { User, EMAIL_PATTERN } from "./models/User.js";
 import { requestLogger } from "./middleware/logger.js";
 import { validateId } from "./middleware/validateId.js";
-import { BCRYPT_COST, MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH, assertJwtSecret } from "./config.js";
+import {
+  BCRYPT_COST,
+  JWT_EXPIRES_IN,
+  JWT_SECRET,
+  MAX_PASSWORD_BYTES,
+  MIN_PASSWORD_LENGTH,
+  assertJwtSecret,
+} from "./config.js";
 
 // A missing or weak secret stops the server before anything else happens
 assertJwtSecret();
@@ -16,6 +25,10 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
+
+// Login compares the password with this hash when the email is unknown, so an
+// unknown email takes as long as a wrong password
+const DUMMY_HASH = await bcrypt.hash(randomBytes(16).toString("hex"), BCRYPT_COST);
 
 // The logger comes first, so it sees every request, even the ones refused later
 app.use(requestLogger);
@@ -103,6 +116,34 @@ app.post("/api/auth/register", requireBody, async (req, res) => {
   // only these two fields are passed: the role is always "user"
   const user = await User.create({ email, passwordHash });
   res.status(201).json(user); // toJSON removes passwordHash
+});
+
+function invalidCredentials(res) {
+  res.set("WWW-Authenticate", "Bearer");
+  return sendError(res, 401, "Invalid email or password");
+}
+
+app.post("/api/auth/login", requireBody, async (req, res) => {
+  const { email, password } = req.body;
+  // strings only: an object here could become a MongoDB query operator
+  if (typeof email !== "string" || typeof password !== "string") {
+    return sendError(res, 400, "email and password must be strings");
+  }
+  // no account can have such a password (see register), and bcrypt would cut it
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return invalidCredentials(res);
+
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select("+passwordHash");
+  // always one bcrypt comparison, with a dummy hash when there is no such user
+  const matches = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
+  if (!user || !matches) return invalidCredentials(res); // same answer for both cases
+
+  // the token carries the user id (sub) and the role: nothing else
+  const token = jwt.sign({ role: user.role }, JWT_SECRET, {
+    algorithm: "HS256",
+    subject: user.id,
+    expiresIn: JWT_EXPIRES_IN,
+  });
+  res.json({ token, user });
 });
 
 // --- Authors -----------------------------------------------------------
