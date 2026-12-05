@@ -8,6 +8,7 @@ import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
 import { User, EMAIL_PATTERN } from "./models/User.js";
 import { requestLogger } from "./middleware/logger.js";
+import { requireAuth } from "./middleware/auth.js";
 import { validateId } from "./middleware/validateId.js";
 import {
   BCRYPT_COST,
@@ -30,12 +31,23 @@ const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readin
 // unknown email takes as long as a wrong password
 const DUMMY_HASH = await bcrypt.hash(randomBytes(16).toString("hex"), BCRYPT_COST);
 
-// The logger comes first, so it sees every request, even the ones refused later
+// --- Middleware, in this order ------------------------------------------
+// 1. the logger sees every request, even the ones refused later
 app.use(requestLogger);
-// CORS: only the client's exact origin; X-Total-Count must be exposed to the browser
-app.use(cors({ origin: CLIENT_ORIGIN, exposedHeaders: ["X-Total-Count", "Location"] }));
-// Body parsing must come BEFORE the routes
+// 2. CORS answers the browser's preflight (OPTIONS) request, which carries no token
+app.use(
+  cors({
+    origin: CLIENT_ORIGIN,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    exposedHeaders: ["X-Total-Count", "Location"],
+    maxAge: 600,
+  }),
+);
+// 3. the body is parsed before any route reads it
 app.use(express.json());
+
+// --- Helpers -----------------------------------------------------------
 
 function sendError(res, status, message) {
   return res.status(status).json({ error: message });
@@ -144,6 +156,14 @@ app.post("/api/auth/login", requireBody, async (req, res) => {
     expiresIn: JWT_EXPIRES_IN,
   });
   res.json({ token, user });
+});
+
+// --- Authentication: applied to whole path prefixes ---------------------
+// Everything under these prefixes needs a valid token, including routes added later.
+app.use(["/api/me", "/api/books", "/api/stats", "/api/authors"], requireAuth);
+
+app.get("/api/me", (req, res) => {
+  res.json(req.user);
 });
 
 // --- Authors -----------------------------------------------------------
