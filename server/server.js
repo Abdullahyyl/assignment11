@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
 import { requestLogger } from "./middleware/logger.js";
+import { validateId } from "./middleware/validateId.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -65,12 +66,6 @@ async function checkAuthor(author) {
   return null;
 }
 
-// Rejects a malformed ":id" before it reaches the database
-app.param("id", (req, res, next, id) => {
-  if (!isObjectId(id)) return sendError(res, 400, "id must be a valid ObjectId");
-  next();
-});
-
 // Body routes need a JSON object
 function requireBody(req, res, next) {
   if (!isPlainObject(req.body)) return sendError(res, 400, "Request body must be a JSON object");
@@ -84,7 +79,7 @@ app.get("/api/authors", async (req, res) => {
   res.json(authors);
 });
 
-app.get("/api/authors/:id", async (req, res) => {
+app.get("/api/authors/:id", validateId, async (req, res) => {
   const author = await Author.findById(req.params.id);
   if (!author) return sendError(res, 404, "Author not found");
   res.json(author);
@@ -95,7 +90,7 @@ app.post("/api/authors", requireBody, async (req, res) => {
   res.status(201).location(`/api/authors/${author.id}`).json(author);
 });
 
-app.patch("/api/authors/:id", requireBody, async (req, res) => {
+app.patch("/api/authors/:id", validateId, requireBody, async (req, res) => {
   const changes = pickFields(req.body, AUTHOR_FIELDS);
   if (Object.keys(changes).length === 0) {
     return sendError(res, 400, "Send at least one of: name, born");
@@ -107,7 +102,7 @@ app.patch("/api/authors/:id", requireBody, async (req, res) => {
   res.json(author);
 });
 
-app.delete("/api/authors/:id", async (req, res) => {
+app.delete("/api/authors/:id", validateId, async (req, res) => {
   const author = await Author.findById(req.params.id);
   if (!author) return sendError(res, 404, "Author not found");
   // referential integrity is our job: MongoDB would happily delete the author
@@ -183,7 +178,7 @@ app.get("/api/books", async (req, res) => {
   res.set("X-Total-Count", String(total)).json(books);
 });
 
-app.get("/api/books/:id", async (req, res) => {
+app.get("/api/books/:id", validateId, async (req, res) => {
   const book = await Book.findById(req.params.id).populate("author", "name");
   if (!book) return sendError(res, 404, "Book not found");
   res.json(book);
@@ -212,7 +207,7 @@ async function updateBook(req, res, changes) {
   res.json(book);
 }
 
-app.put("/api/books/:id", requireBody, async (req, res) => {
+app.put("/api/books/:id", validateId, requireBody, async (req, res) => {
   const body = req.body;
   // a PUT replaces the book: omitted optional fields return to their defaults,
   // omitted required fields become undefined and fail validation
@@ -227,7 +222,7 @@ app.put("/api/books/:id", requireBody, async (req, res) => {
   });
 });
 
-app.patch("/api/books/:id", requireBody, async (req, res) => {
+app.patch("/api/books/:id", validateId, requireBody, async (req, res) => {
   const changes = pickFields(req.body, BOOK_FIELDS);
   if (Object.keys(changes).length === 0) {
     return sendError(res, 400, `Send at least one of: ${BOOK_FIELDS.join(", ")}`);
@@ -235,7 +230,7 @@ app.patch("/api/books/:id", requireBody, async (req, res) => {
   await updateBook(req, res, changes);
 });
 
-app.delete("/api/books/:id", async (req, res) => {
+app.delete("/api/books/:id", validateId, async (req, res) => {
   const book = await Book.findByIdAndDelete(req.params.id);
   if (!book) return sendError(res, 404, "Book not found");
   res.status(204).end();
