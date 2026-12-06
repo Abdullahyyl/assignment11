@@ -12,6 +12,12 @@ const bookSchema = new mongoose.Schema(
       minLength: [1, "title must be 1 to 100 characters"],
       maxLength: [100, "title must be 1 to 100 characters"],
     },
+    // referenced: the user who owns this book. Set by the server, never by the client.
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "owner is required"],
+    },
     // referenced: the author lives in its own collection
     author: {
       type: mongoose.Schema.Types.ObjectId,
@@ -80,7 +86,8 @@ bookSchema.pre("validate", function () {
   if (this.isModified("read")) this.markModified("rating");
 });
 
-// Same title (ignoring case) by the same author is a duplicate
-bookSchema.index({ title: 1, author: 1 }, { unique: true, collation: CASE_INSENSITIVE });
+// The same title (ignoring case) by the same author is a duplicate, but only
+// inside one user's list: two users may both own "Dune"
+bookSchema.index({ owner: 1, title: 1, author: 1 }, { unique: true, collation: CASE_INSENSITIVE });
 
 export const Book = mongoose.model("Book", bookSchema);
