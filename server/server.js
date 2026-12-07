@@ -8,7 +8,7 @@ import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
 import { User, EMAIL_PATTERN } from "./models/User.js";
 import { requestLogger } from "./middleware/logger.js";
-import { requireAuth } from "./middleware/auth.js";
+import { requireAuth, requireRole } from "./middleware/auth.js";
 import { validateId } from "./middleware/validateId.js";
 import {
   BCRYPT_COST,
@@ -166,7 +166,7 @@ app.get("/api/me", (req, res) => {
   res.json(req.user);
 });
 
-// --- Authors -----------------------------------------------------------
+// --- Authors (shared by all users) ---------------------------------------
 
 app.get("/api/authors", async (req, res) => {
   const authors = await Author.find().sort({ name: 1 }).collation(CASE_INSENSITIVE);
@@ -184,7 +184,8 @@ app.post("/api/authors", requireBody, async (req, res) => {
   res.status(201).location(`/api/authors/${author.id}`).json(author);
 });
 
-app.patch("/api/authors/:id", validateId, requireBody, async (req, res) => {
+// changing or deleting an author is for administrators only
+app.patch("/api/authors/:id", requireRole("admin"), validateId, requireBody, async (req, res) => {
   const changes = pickFields(req.body, AUTHOR_FIELDS);
   if (Object.keys(changes).length === 0) {
     return sendError(res, 400, "Send at least one of: name, born");
@@ -196,10 +197,10 @@ app.patch("/api/authors/:id", validateId, requireBody, async (req, res) => {
   res.json(author);
 });
 
-app.delete("/api/authors/:id", validateId, async (req, res) => {
+app.delete("/api/authors/:id", requireRole("admin"), validateId, async (req, res) => {
   const author = await Author.findById(req.params.id);
   if (!author) return sendError(res, 404, "Author not found");
-  // referential integrity is our job: MongoDB would happily delete the author
+  // referential integrity is our job: books of ANY user count
   if (await Book.exists({ author: author._id })) {
     return sendError(res, 409, "Cannot delete an author who still has books");
   }
