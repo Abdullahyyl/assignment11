@@ -79,7 +79,7 @@ const isObjectId = (value) => mongoose.isObjectIdOrHexString(value);
 const isPlainObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-// Only known fields are copied, so "id", "_id", "createdAt" ... from a body are ignored
+// Only known fields are copied, so "id", "_id", "owner", "role" ... from a body are ignored
 function pickFields(body, fields) {
   return Object.fromEntries(fields.filter((key) => key in body).map((key) => [key, body[key]]));
 }
@@ -207,7 +207,7 @@ app.delete("/api/authors/:id", validateId, async (req, res) => {
   res.status(204).end();
 });
 
-// --- Books -------------------------------------------------------------
+// --- Books (every query includes the owner) ---------------------------
 
 const SORT_FIELDS = ["title", "year", "rating", "createdAt"];
 
@@ -260,7 +260,8 @@ app.get("/api/books", async (req, res) => {
   const { error, filter, sort, direction, limit, page } = parseListQuery(req.query);
   if (error) return sendError(res, 400, error);
 
-  const pageQuery = Book.find(filter)
+  const mine = { ...filter, owner: req.user._id }; // only the caller's books
+  const pageQuery = Book.find(mine)
     .sort({ [sort]: direction, _id: 1 }) // _id keeps paging stable for equal values
     .skip((page - 1) * limit)
     .limit(limit)
@@ -268,12 +269,13 @@ app.get("/api/books", async (req, res) => {
   if (sort === "title") pageQuery.collation(CASE_INSENSITIVE);
 
   // the page and the total of the SAME filter, at the same time
-  const [books, total] = await Promise.all([pageQuery, Book.countDocuments(filter)]);
+  const [books, total] = await Promise.all([pageQuery, Book.countDocuments(mine)]);
   res.set("X-Total-Count", String(total)).json(books);
 });
 
+// A book that does not exist and a book of another user look the same: 404
 app.get("/api/books/:id", validateId, async (req, res) => {
-  const book = await Book.findById(req.params.id).populate("author", "name");
+  const book = await Book.findOne({ _id: req.params.id, owner: req.user._id }).populate("author", "name");
   if (!book) return sendError(res, 404, "Book not found");
   res.json(book);
 });
@@ -283,14 +285,16 @@ app.post("/api/books", requireBody, async (req, res) => {
   const authorError = await checkAuthor(data.author);
   if (authorError) return sendError(res, 400, authorError);
 
-  const book = await Book.create(data);
+  // the owner is the authenticated user, whatever the body says
+  const book = await Book.create({ ...data, owner: req.user._id });
   await book.populate("author", "name");
   res.status(201).location(`/api/books/${book.id}`).json(book);
 });
 
-// find -> change -> save(), so the whole document is validated
+// find -> change -> save(), so the whole document is validated.
+// "owner" is not in BOOK_FIELDS, so it cannot be changed here.
 async function updateBook(req, res, changes) {
-  const book = await Book.findById(req.params.id);
+  const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
   if (!book) return sendError(res, 404, "Book not found");
   const authorError = await checkAuthor(changes.author);
   if (authorError) return sendError(res, 400, authorError);
@@ -325,15 +329,16 @@ app.patch("/api/books/:id", validateId, requireBody, async (req, res) => {
 });
 
 app.delete("/api/books/:id", validateId, async (req, res) => {
-  const book = await Book.findByIdAndDelete(req.params.id);
+  const book = await Book.findOneAndDelete({ _id: req.params.id, owner: req.user._id });
   if (!book) return sendError(res, 404, "Book not found");
   res.status(204).end();
 });
 
-// --- Statistics: computed by the database on every request -------------
+// --- Statistics: computed by the database from the caller's books only ---
 
 app.get("/api/stats", async (req, res) => {
   const [result] = await Book.aggregate([
+    { $match: { owner: req.user._id } },
     {
       $facet: {
         totals: [
