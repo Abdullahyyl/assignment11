@@ -299,3 +299,60 @@ Access-Control-Max-Age: 600
 Access-Control-Expose-Headers: X-Total-Count,Location
 Content-Length: 0
 ```
+
+## Reasoning questions
+
+### 1. Order of `cors` and `requireAuth` (experiment)
+
+In a copy of the server I moved `cors` below `requireAuth`. The browser console then showed:
+
+```
+Access to fetch at 'http://localhost:3998/api/books' from origin 'http://localhost:5173' has been blocked
+by CORS policy: Response to preflight request doesn't pass access control check: No
+'Access-Control-Allow-Origin' header is present on the requested resource.
+```
+
+The server log had `OPTIONS /api/books 401`. The browser sends the preflight without the `Authorization` header, so `requireAuth` refused it before `cors` could answer, and the real `GET` was never sent. Login was also blocked, because the public route answered before `cors` added its header. With `cors` first, the preflight gets `204` and the request works.
+
+### 2. bcrypt and SHA-256 (experiment)
+
+On my computer one SHA-256 took about 0.001 ms. One bcrypt hash took about 59 ms at cost 10, 250 ms at cost 12 and 860 ms at cost 14. A fast hash is bad for passwords, because an attacker with a stolen database can try a huge number of guesses per second. bcrypt is slow on purpose and the cost can be raised later. It also adds a random salt: hashing `same-password` twice gave two different strings, so equal passwords do not look equal and a precomputed table does not help. I use cost 12: a login takes about a quarter of a second, which a user hardly notices.
+
+### 3. A changed role in the token (experiment)
+
+I decoded Alice's token, changed `role` to `admin` and put it back without a new signature. `jwt.decode` happily returned `role: 'admin'`, but `jwt.verify` failed with `JsonWebTokenError: invalid signature`, and the API answered `401`. The payload is only encoded, not encrypted: anyone can read and edit it. The signature is what shows that the server made it. So `decode` must never be used for decisions. My `requireRole` also reads the role from the database user, so a changed role in the database is effective at once.
+
+### 4. 401, 403 and 404
+
+- **401:** the server does not know who you are, for example `GET /api/books` without a token or with an expired one.
+- **403:** it knows who you are, but your role is not allowed, for example Alice deleting an author.
+- **404:** Alice asking for Bob's book. A `403` would confirm that the id exists, so another user's book looks exactly like a missing one.
+
+### 5. Login messages and timing (experiment)
+
+A wrong password and an unknown email give the same status, header and message, so the answer does not tell which emails are registered. The time can leak it too. In a copy of the server without the dummy hash, a wrong password took about 200-265 ms, but an unknown email only 4-27 ms. With the dummy hash both took about 205-230 ms. Registration still says that an email is already taken (`409`), so this does not hide accounts completely.
+
+### 6. Logout (experiment)
+
+I used a token after "logging out" in the client, and `GET /api/me` still answered `200`. Logout only removes the token from the browser; the server keeps no list of tokens, so a copied token works until it expires. This is why the lifetime is short. To really revoke tokens the server would need to store something, for example a deny list or a token version number on the user. A deleted user is refused at once, because `requireAuth` loads the user on every request.
+
+### 7. Where to keep the token
+
+I keep it in `localStorage`. It is simple, survives a reload and is not sent automatically, so another website cannot make the browser use it (no CSRF). The risk is XSS: any script running on my page can read it. A cookie with `httpOnly` cannot be read by scripts, but the browser sends it automatically, so it needs CSRF protection (`SameSite`, a CSRF token), and XSS can still send requests while the page is open. For this assignment I accept the `localStorage` risk, avoid `dangerouslySetInnerHTML` and use short lifetimes. For a real service I would prefer an `httpOnly`, `Secure`, `SameSite` cookie.
+
+## Self-study notes
+
+- **72-byte limit:** bcrypt only uses the first 72 bytes. I checked that a 72-character password also matched after adding more text to it. So registration rejects longer passwords. Bytes are counted with `Buffer.byteLength`, because one character can take several bytes.
+- **Dummy hash:** the server makes one hash of random text at start and compares against it when the email does not exist.
+- **Secret generation:** `crypto.randomBytes(48).toString('base64url')` gives a long random secret. A short or readable secret could be guessed offline from one token.
+- **`jwt.verify`:** I pass `algorithms: ["HS256"]`, so a token with `alg: none` or another algorithm is refused. `TokenExpiredError` and `NotBeforeError` are kinds of `JsonWebTokenError`, so one check turns them all into `401`. Other errors go to the error handler.
+- **`WWW-Authenticate`:** a `401` should say how to authenticate, so my answers include `WWW-Authenticate: Bearer`.
+- **Expired tokens for testing:** start a server with `JWT_EXPIRES_IN=2`, log in and wait three seconds, or sign a token with a negative `expiresIn` in a script.
+- **Refresh tokens (not built):** a short-lived access token is used for requests, and a longer-lived refresh token only gets new access tokens. The refresh token is stored by the server, so it can be revoked.
+
+## Challenges
+
+- After a reload the first requests start before the effects of the provider run, so the token has to be given to the request helper while the state is created.
+- A `401` can arrive late for an old token. The request helper only ends the session if the token it sent is still the current one.
+- The old unique index on title and author stayed in the database, so the seed script calls `syncIndexes()`.
+- `npm run seed` deletes all users, so `seed-admin` has to be run after it.
