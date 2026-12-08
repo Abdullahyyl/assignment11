@@ -8,7 +8,7 @@ import {
   patchBook,
   deleteBook,
 } from "../api/books.js";
-import { listAuthors, createAuthor, deleteAuthor } from "../api/authors.js";
+import { listAuthors, createAuthor, updateAuthor, deleteAuthor } from "../api/authors.js";
 import Filters from "../components/Filters.jsx";
 import BookList from "../components/BookList.jsx";
 import BookForm from "../components/BookForm.jsx";
@@ -22,6 +22,7 @@ const INITIAL_FILTERS = { q: "", author: "", genre: "", read: "", sort: "", orde
 
 export default function BooksPage() {
   const { user, logout } = useAuth();
+  const isAdmin = user.role === "admin";
   // filters and page change together, so one request is sent for both
   const [query, setQuery] = useState({ filters: INITIAL_FILTERS, page: 1 });
   const [books, setBooks] = useState(null); // null = not loaded yet
@@ -171,6 +172,13 @@ export default function BooksPage() {
 
   const handleAddAuthor = (author) => runOnAuthors(() => createAuthor(author));
 
+  // administrators only: the server answers 403 to anyone else
+  const handleUpdateAuthor = (author, changes) =>
+    runOnAuthors(async () => {
+      await updateAuthor(author.id, changes);
+      refresh(); // the books show the author's name
+    });
+
   const handleDeleteAuthor = (author) =>
     runOnAuthors(async () => {
       await deleteAuthor(author.id);
@@ -235,7 +243,9 @@ export default function BooksPage() {
             authors={authors}
             error={authorError}
             busy={authorBusy}
+            isAdmin={isAdmin}
             onAdd={handleAddAuthor}
+            onUpdate={handleUpdateAuthor}
             onDelete={handleDeleteAuthor}
           />
         </div>

@@ -163,3 +163,12 @@ body {
   border-radius: 6px;
   padding: 0.5rem 0.75rem;
 }
+
+.author-buttons {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.author-list .author-edit {
+  flex-wrap: wrap;
+}

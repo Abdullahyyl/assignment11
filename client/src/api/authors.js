@@ -10,6 +10,11 @@ export async function createAuthor(author) {
   return data;
 }
 
+export async function updateAuthor(id, changes) {
+  const { data } = await request(`/authors/${id}`, { method: "PATCH", body: changes });
+  return data;
+}
+
 export async function deleteAuthor(id) {
   await request(`/authors/${id}`, { method: "DELETE" });
 }
